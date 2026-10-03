@@ -118,7 +118,7 @@ localparam [10:0] CLAMP_GATE  = 11'(tenths_us(99));   // Apple: black measured f
 // Apple II line geometry, hcnt samples (hcnt 0 = 2 samples after the sync
 // edge): 912-sample line; post-sync HBL 0..219, active 220..779, pre-sync 780..911.
 localparam [10:0] HB_END      = 11'(tenths_us(154));   // Apple: 220 (HBL end, post-sync)
-localparam [HCNT_W-1:0] FRONT_PORCH = HCNT_W'(124);    // Apple: 132; 124 extends the active window 8 samples right so the DE tail decodes the next-line HBL white. Lock is sync-edge based and unaffected; HB_END untouched.
+localparam [HCNT_W-1:0] FRONT_PORCH = HCNT_W'(132);    // Apple: 132; (124 widened the DE 8 right and decoded the porch as a purple right-edge seam)
 
 localparam signed [23:0] SLICE = 24'sd209715;
 localparam signed [23:0] TIP_DECAY = 24'sd2;
@@ -248,6 +248,8 @@ end
 
 logic [HALFC-1:0][15:0] nd, ndc;
 logic signed [15:0] yc, cc, yc_d, y_lp;
+// Latency-matched raw luma for color_line=0 bypass: c16 -> yc is 1 reg, yc -> y_lp is 1 more.
+logic signed [15:0] c16_d1, c16_d2;
 
 wire signed [15:0] c_del  = $signed(nd[HALFC-1]);
 wire signed [16:0] v_sum  = c16 + prev;
@@ -288,6 +290,8 @@ always_ff @(posedge clk) if (reset) begin
 	cc <= 16'sd0;
 	yc_d <= 16'sd0;
 	y_lp <= 16'sd0;
+	c16_d1 <= 16'sd0;
+	c16_d2 <= 16'sd0;
 end else if (ce) begin
 	nd    <= {nd[HALFC-2:0], c16};
 	ndc   <= {ndc[HALFC-2:0], cs};
@@ -297,7 +301,10 @@ end else if (ce) begin
 	yc    <= n_sum[16:1];
 	cc    <= n_dif[16:1];
 	yc_d  <= yc;
-	y_lp  <= y_sum[16:1];
+	c16_d1 <= c16;
+	c16_d2 <= c16_d1;
+	// A B&W set has no chroma notch; the dots are the picture.
+	y_lp  <= color_line ? y_sum[16:1] : c16_d2;
 end
 
 logic [23:0] phase;
@@ -699,7 +706,18 @@ function automatic [7:0] clamp8(input signed [27:0] v);
 endfunction
 /* verilator lint_on UNUSEDSIGNAL */
 
-localparam LAT = 7 + ALIGN_DLY;
+// Sync pipeline depth: 8 + ALIGN_DLY (11). Together with HSHIFT_COMP=15
+// (video_pipeline) the total sync delay D = 26 makes the composite content
+// sit at the same in-window position as native (tb_hoffset 2026-10-01:
+// D=9 clipped 5 right-edge samples; D=14 filled the edge but content sat
+// 12 samples right of native in-window; the gate requires window-relative
+// bar centers to equal native's; 2026-10-02: D 19->26 re-tracks the -7
+// HSHIFT from the EARLY_VIDEO window restore). AGC taps below use LAT-2/LAT-6 (hb_p[9],
+// hb_p[5] with LAT=11 — one stage later than the original LAT=10); the taps
+// track LAT symbolically. A phase/hue re-check vs the old LAT is still
+// pending (the tb_comp_regress harness this refers to does not exist yet;
+// tb_hoffset covers geometry only).
+localparam LAT = 8 + ALIGN_DLY;
 logic [LAT-1:0] hs_p, vs_p, hb_p, vb_p;
 
 logic [4:0] act_cnt;
