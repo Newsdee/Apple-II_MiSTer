@@ -418,7 +418,9 @@ module apple2(
 
     always @(posedge CLK_14M)
     begin: softswitches
-        if (ss_wren && (ss_addr == 10'd3))
+        if (reset)
+            soft_switches <= 8'h00;
+        else if (ss_wren && (ss_addr == 10'd3))
             soft_switches <= ss_wdata[7:0];
         else if (machine_ce && PHASE_ZERO_R == 1'b1 & SOFTSWITCH_SELECT == 1'b1)
             soft_switches[(A[3:1])] <= A[0];
