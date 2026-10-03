@@ -26,6 +26,7 @@ module video_pipeline
   // true on 80-col text lines. vga_controller shifts its active window 7
   // samples left when set (user-verified ntsc03 DE window); composite path
   // is untouched.
+  input  wire        EARLY_VIDEO,
   // Custom palette loader.
   input  wire [24:0] ioctl_addr,
   input  wire [7:0]  ioctl_data,
@@ -75,6 +76,7 @@ module video_pipeline
     .COLOR_PALETTE(COLOR_PALETTE),
     .RUN_FILL_OK(RUN_FILL_OK),
     .NTSC_VERTICAL_COMB(NTSC_VERTICAL_COMB),  // old-style gate: On->1 Off->0 (common to both modes)
+    .EARLY_VIDEO(EARLY_VIDEO),
     .HBL(HBL),
     .VBL(VBL),
     .VGA_HS(hs_vga),

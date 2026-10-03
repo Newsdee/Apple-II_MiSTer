@@ -35,6 +35,7 @@ module apple2(
     COLOR_LINE,
     RUN_FILL_OK,
     TEXT_MODE,
+    EARLY_VIDEO,
     HBL,
     VBL,
     K,
@@ -96,6 +97,7 @@ module apple2(
     output        COLOR_LINE;
     output        RUN_FILL_OK;
     output        TEXT_MODE;
+    output        EARLY_VIDEO;
     output        HBL;
     output        VBL;
     input [7:0]   K;		// Keyboard data
@@ -433,6 +435,17 @@ module apple2(
     assign AN = soft_switches[7:4];
     assign DHIRES_MODE = AN[3];
     assign RUN_FILL_OK = ~HIRES_MODE | ~DHIRES_MODE;
+    // Per-line "early content" flag: the machine's display-content grid is
+    // 7 samples early on 80-col lines (measured: content loads at +5 vs
+    // +12/+13 after the HBL fall, tb_machine_geom t80/dhgr vs t40/hgr).
+    // 80-col text is the LDPS_N_PRE early term (COL80 & ~GR2_G); DHGR
+    // (GR2 & DHIRES_MODE) loads on that same 80-col grid too, via the GR2_G
+    // terms, even though the LDPS early term excludes it - so it must be
+    // included (2026-10-02: excluding DHGR gave it the 40-col DE window
+    // and clipped its left edge). Consumed by video_pipeline/vga_controller
+    // to shift the active window 7 samples left on early lines only (the
+    // user-verified ntsc03 DE window).
+    assign EARLY_VIDEO = COL80 | (GR2 & DHIRES_MODE);
 
 
     always @(posedge CLK_14M)

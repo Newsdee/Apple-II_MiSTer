@@ -342,6 +342,7 @@ module apple2_top (
     wire          HBL;
     wire          VBL;
     wire          TEXT_MODE;
+    wire          EARLY_VIDEO;
     wire          COLOR_LINE;
     wire          COLOR_LINE_CONTROL;
     wire          RUN_FILL_OK;
@@ -544,6 +545,7 @@ module apple2_top (
         .COLOR_LINE(COLOR_LINE),
         .RUN_FILL_OK(RUN_FILL_OK),
         .TEXT_MODE(TEXT_MODE),
+        .EARLY_VIDEO(EARLY_VIDEO),
         .HBL(HBL),
         .VBL(VBL),
         .K(K),
@@ -603,6 +605,7 @@ module apple2_top (
         .COLOR_PALETTE(COLOR_PALETTE),
         .RUN_FILL_OK(RUN_FILL_OK),
         .NTSC_VERTICAL_COMB(NTSC_VERTICAL_COMB),
+        .EARLY_VIDEO(EARLY_VIDEO),
         // for custom palette loader
         .ioctl_addr(ioctl_addr),
         .ioctl_data(ioctl_data),

@@ -23,6 +23,7 @@ module vga_controller(
     input             NTSC_VERTICAL_COMB,
     input             HBL,
     input             VBL,
+    input             EARLY_VIDEO,
     output reg        VGA_HS,
     output reg        VGA_VS,
     output            VGA_HBL,
@@ -52,6 +53,7 @@ localparam SEAM_RUN_WIDE = 1'b0;
 reg [5:0] shift_reg = 0;
 reg last_hbl = 0;
 reg [10:0] hcount = 0;
+reg [9:0] hblank_cnt = 0;
 reg [5:0] vcount = 0;
 reg vbl_delayed = 0;
 
@@ -315,6 +317,9 @@ always @(posedge CLK_14M) begin
         if (VBL) vcount <= vcount + 1'b1;
         else vcount <= 0;
     end else hcount <= hcount + 1'b1;
+    // F-A: HBL-sample counter for the EARLY window (hcount untouched).
+    if (HBL) hblank_cnt <= hblank_cnt + 10'd1;
+    else     hblank_cnt <= 10'd0;
     last_hbl <= HBL;
 end
 
@@ -426,8 +431,13 @@ always @(posedge CLK_14M) begin: pixel_generator
         raw_hcount <= hcount;
         raw_vbl <= VBL;
         raw_color_line <= COLOR_LINE;
-        raw_active <= !VBL && ((hcount <= 11'd552) ||
-                               (hcount >= 11'd905 && hcount <= 11'd911));
+        // F-A: per-mode raw_active window. Non-early (T40/HGR) keeps the
+        // committed-era wrapped window; early (T80/DHGR) opens 7 samples
+        // into the HBL tail and closes 7 earlier (user-verified ntsc03).
+        raw_active <= !VBL && ((!EARLY_VIDEO && ((hcount <= 11'd552) ||
+                      (hcount >= 11'd905 && hcount <= 11'd911))) ||
+                      (EARLY_VIDEO && ((HBL && (hblank_cnt >= 10'd345)) ||
+                      (!HBL && (hcount < 11'd553)))));
         raw_color_mode <= SCREEN_MODE == 2'b00;
     end
 end
