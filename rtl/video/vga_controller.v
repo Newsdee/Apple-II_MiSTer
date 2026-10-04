@@ -431,13 +431,17 @@ always @(posedge CLK_14M) begin: pixel_generator
         raw_hcount <= hcount;
         raw_vbl <= VBL;
         raw_color_line <= COLOR_LINE;
-        // F-A: per-mode raw_active window. Non-early (T40/HGR) keeps the
-        // committed-era wrapped window; early (T80/DHGR) opens 7 samples
-        // into the HBL tail and closes 7 earlier (user-verified ntsc03).
-        raw_active <= !VBL && ((!EARLY_VIDEO && ((hcount <= 11'd552) ||
-                      (hcount >= 11'd905 && hcount <= 11'd911))) ||
-                      (EARLY_VIDEO && ((HBL && (hblank_cnt >= 10'd345)) ||
-                      (!HBL && (hcount < 11'd553)))));
+        // ntsc25 (2026-10-03): per-mode frame origins. Screenshot-measured:
+        // the Color TV composite origin sits 8 samples right of the RGB (X0)
+        // origin in EVERY mode (box-edge pairs: -8.0/-8.3 samples). 80-col-grid
+        // modes (T80/DHGR, EARLY_VIDEO=1) keep the user-verified X0 window
+        // [18..577]; 40-col/HGR modes move to [26..585] so RGB matches the
+        // Color TV look the user prefers. [26..585] is non-wrapping (raw
+        // hcount 1..560): first line == steady line, so the HPS-reported
+        // width (video_calc first-line rule, hps_io.sv) == true width.
+        raw_active <= !VBL && ( EARLY_VIDEO
+                    ? ((hcount <= 11'd552) || (hcount >= 11'd905 && hcount <= 11'd911))
+                    : (hcount >= 11'd1 && hcount <= 11'd560) );
         raw_color_mode <= SCREEN_MODE == 2'b00;
     end
 end

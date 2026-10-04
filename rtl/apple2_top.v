@@ -605,7 +605,7 @@ module apple2_top (
         .COLOR_PALETTE(COLOR_PALETTE),
         .RUN_FILL_OK(RUN_FILL_OK),
         .NTSC_VERTICAL_COMB(NTSC_VERTICAL_COMB),
-        .EARLY_VIDEO(1'b0),  // X0A-0: EARLY flag force-off (isolation build)
+        .EARLY_VIDEO(EARLY_VIDEO),  // ntsc25: live 80-col-grid flag (T80/DHGR) -> vga window class + composite hshift
         // for custom palette loader
         .ioctl_addr(ioctl_addr),
         .ioctl_data(ioctl_data),
