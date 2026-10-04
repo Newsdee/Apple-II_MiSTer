@@ -136,7 +136,7 @@ localparam [31:0]        DIV_NUM     = 32'h49F700A6;
 
 function automatic signed [15:0] sat16(input signed [17:0] v);
 	if      (v >  18'sd32767) sat16 =  16'sd32767;
-	else if (v < -18'sd32768) sat16 = -16'sd32768;
+	else if (v < -18'sd32768) sat16 = 16'sh8000;
 	else                      sat16 =  v[15:0];
 endfunction
 
@@ -208,7 +208,7 @@ end else if (ce) begin
 	if (clamp_fin)       black <= black_acc[27:CLAMP_SH];
 
 	if      (c_shf >  25'sd32767) c16 <=  16'sd32767;
-	else if (c_shf < -25'sd32768) c16 <= -16'sd32768;
+	else if (c_shf < -25'sd32768) c16 <= 16'sh8000;
 	else                          c16 <=  c_shf[15:0];
 end
 
@@ -622,7 +622,7 @@ always_ff @(posedge clk) if (reset) begin
 end else if (ce) begin
 	pkbuf <= {pkbuf[2*PK_SPAN-2:0], y_bw};
 	if      (pk_sum >  19'sd32767) y_pk <=  16'sd32767;
-	else if (pk_sum < -19'sd32768) y_pk <= -16'sd32768;
+	else if (pk_sum < -19'sd32768) y_pk <= 16'sh8000;
 	else                           y_pk <=  pk_sum[15:0];
 end
 

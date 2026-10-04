@@ -115,7 +115,7 @@ module apple_composite #(
   wire [33:0] comp_contrast_prod = 34'(contrast) * 34'd2857;
   // *2857/128: contrast is a Q16 volts-to-white gain with 2857 = unity
   // (NTSC 0.714 V white), so the neutral knob 128 must land exactly on 2857.
-  wire [15:0] comp_contrast      = comp_contrast_prod[24:7];   // *2857/128
+  wire [15:0] comp_contrast      = comp_contrast_prod[19:7];   // *2857/128 (prod max 255*2857=728535 < 2^20; [19:7] is exact)
 
   assign comp_sample = comp;
 

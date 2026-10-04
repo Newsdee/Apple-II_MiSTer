@@ -493,6 +493,7 @@ assign palette_mode = status[25:24];
 // "Display Type" (OSD P0O3, status[3]): 0 = RGB Monitor, 1 = Color TV
 // (composite path); status[4] is unused.
 wire display_type = status[3];
+wire use_composite;
 assign use_composite = display_type;
 
 always @(posedge clk_sys) begin
