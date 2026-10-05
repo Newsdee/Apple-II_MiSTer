@@ -100,8 +100,16 @@ module apple_composite #(
   // Keep burst and black-clamp references active during vertical sync lines.
   logic signed [23:0] comp;
   // Front porch = the machine samples before the next HS rising edge
-  // needs adjustment since composite adds more delay
-  wire in_fporch = (hcnt >= 10'd714) && (hcnt < 10'd841);
+  // needs adjustment since composite adds more delay.
+  // Start at 713 (not 714): the first machine-HBL sample (hcnt 713
+  // from the encoder's hs-anchored count) must carry video too, else a
+  // 1-sample blank dip lands mid-line; on 80-col full-width content it
+  // decodes to a visible 2px black notch near the right edge (2026-10-04
+  // user-reported "missing pixel column"; encoder dip at machine hcnt
+  // 560 -> decoded frame ~554). 714->713 keeps zero overlap with the
+  // burst (8..71) and only changes modes whose content reaches hcnt 560
+  // (80-col); 40-col/HGR carry V_BLACK there anyway (no visual change).
+  wire in_fporch = (hcnt >= 10'd713) && (hcnt < 10'd841);
 
   assign comp = hs
                      ? V_SYNC
