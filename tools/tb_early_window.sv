@@ -1,10 +1,13 @@
 // tb_early_window.sv
 // =====================================================================
-// MEASUREMENT: exact final DE geometry (~VGA_HBL) per line for
+// GATE: exact final DE geometry (~VGA_HBL) per line for
 // EARLY_VIDEO=0 vs 1, driven at vga_controller level with a synthetic
 // machine line (912 samples: HBL low 560 / HBL high 352).
-// Prints per measured line: EARLY class, DE width, first DE sample
-// offset after the HBL fall, and number of DE runs (linear view).
+// ntsc26 (2026-10-04): the DE window is X0 [18..577] in ALL modes
+// (EARLY_VIDEO no longer selects the window) - HPS-proven stable; the
+// per-mode RGB<->Color TV alignment moved to the composite side
+// (video_pipeline hshift -8 unconditional). Every line, including
+// class-switch lines, must be a 1-run w560 window at [18..577] +-3.
 // Build: verilator --binary --timing (see tools/bisect/README env notes)
 // =====================================================================
 `timescale 1ns/1ps
@@ -104,17 +107,17 @@ module tb_early_window;
                runs>0?rstart_[0]:10'd1000, runs>0?rend_[0]:10'd1000,
                runs>1?rstart_[1]:10'd1000, runs>1?rend_[1]:10'd1000,
                runs>2?rstart_[2]:10'd1000, runs>2?rend_[2]:10'd1000);
-      // ntsc25 expectation (1-run, w560, +-3 sample tolerance): EARLY=1 ->
-      // [18..577] (X0, 80-col grid); EARLY=0 -> [26..585] (40-col/HGR).
-      // Switch lines (1-line pipeline transient) are reported, not gated.
-      e0 = lbe ? 18 : 26;
-      e1 = lbe ? 577 : 585;
-      if (switching) begin
-        $display("  (switch line, not gated)");
-      end else if (runs == 1 && de_w == 560 &&
+      // ntsc26 expectation (1-run, w560, +-3 sample tolerance): X0
+      // [18..577] in ALL modes (EARLY_VIDEO no longer affects the window).
+      // All lines gated (including class-switch lines: no transient is
+      // possible since the window is EARLY-independent).
+      e0 = 18;
+      e1 = 577;
+      if (runs == 1 && de_w == 560 &&
           (rstart_[0] >= e0-3 && rstart_[0] <= e0+3) &&
           (rend_[0]   >= e1-3 && rend_[0]   <= e1+3)) pass = pass + 1;
       else fail = fail + 1;
+      if (switching) $display("  (EARLY class switch line - gated like all lines)");
     end
     $display("DE GEOM DONE pass=%d fail=%d  => %s", pass, fail, fail ? "FAIL" : "PASS");
     $finish;

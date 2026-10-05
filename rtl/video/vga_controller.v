@@ -431,17 +431,19 @@ always @(posedge CLK_14M) begin: pixel_generator
         raw_hcount <= hcount;
         raw_vbl <= VBL;
         raw_color_line <= COLOR_LINE;
-        // ntsc25 (2026-10-03): per-mode frame origins. Screenshot-measured:
-        // the Color TV composite origin sits 8 samples right of the RGB (X0)
-        // origin in EVERY mode (box-edge pairs: -8.0/-8.3 samples). 80-col-grid
-        // modes (T80/DHGR, EARLY_VIDEO=1) keep the user-verified X0 window
-        // [18..577]; 40-col/HGR modes move to [26..585] so RGB matches the
-        // Color TV look the user prefers. [26..585] is non-wrapping (raw
-        // hcount 1..560): first line == steady line, so the HPS-reported
-        // width (video_calc first-line rule, hps_io.sv) == true width.
-        raw_active <= !VBL && ( EARLY_VIDEO
-                    ? ((hcount <= 11'd552) || (hcount >= 11'd905 && hcount <= 11'd911))
-                    : (hcount >= 11'd1 && hcount <= 11'd560) );
+        // ntsc26 (2026-10-04): RGB frame origin = X0 [18..577] in ALL modes.
+        // History: ntsc25 moved the 40-col/HGR class to [26..585] to match the
+        // composite (Color TV) origin measured 8 samples right of X0. HW:
+        // 80-col alignment perfect, but 40-col TEXT (static screen) developed
+        // horizontal "breathing" on RGB; ntsc24 (all-X0) is perfectly clean
+        // and HGR motion masked the same jitter. The [26..585] window is
+        // HPS-unstable for static content (mechanism in HPS firmware, not in
+        // core signal - machine + video_calc proven frame-stable). Fix: keep
+        // RGB on the HPS-proven X0 window and move the COMPOSITE origin left
+        // 8 instead (video_pipeline hshift -8, unconditional) so BOTH display
+        // types sit at content origin 18 in every mode.
+        raw_active <= !VBL &&
+            ((hcount <= 11'd552) || (hcount >= 11'd905 && hcount <= 11'd911));
         raw_color_mode <= SCREEN_MODE == 2'b00;
     end
 end

@@ -287,15 +287,18 @@ module video_pipeline
       hs_c_pipe <= {hs_c_pipe[HSHIFT_PIPE-1:0], hs_c};  // raw sync, not hs_c_out
     end
   end
-  // ntsc25 (2026-10-03): 80-col-grid modes (T80/DHGR, EARLY_VIDEO) move the
-  // composite capture window 8 samples EARLIER in the line (index -8) so
-  // their Color TV origin matches the RGB (X0) origin — measured cross-path
-  // offset: CTV content 8 samples left of RGB in every mode. Direction per
-  // the HSHIFT_COMP tuning history (index up = composite left of RGB).
+  // ntsc26 (2026-10-04): composite capture window 8 samples EARLIER in the
+  // line (index -8) in ALL modes (was: EARLY_VIDEO class only, ntsc25), so
+  // the Color TV origin (content 26 at base tap 14) moves to content 18 ==
+  // the RGB X0 origin in every mode. The composite encoder/decoder geometry
+  // is mode-independent, so the ntsc25 80-col HW proof ("80-col RGB and
+  // Color TV perfectly aligned") carries over to the 40-col/HGR class.
+  // RGB side keeps the HPS-proven X0 [18..577] window in all modes (the
+  // ntsc25 [26..585] 40-col/HGR window caused text-mode breathing).
   // Index range: min 14-8=6, max 14+7=21 — 5-bit safe, HSHIFT_PIPE=24 ok.
   wire [4:0] hshift_idx = HSHIFT_COMP[4:0]
                         + ((p_smear != 4'd0) ? {1'b0, HSHIFT_SMOOTH} : 5'd0)
-                        - (EARLY_VIDEO ? 5'd8 : 5'd0);
+                        - 5'd8;
   wire       hb_c_s = hb_c_pipe[hshift_idx];
   wire       hs_c_s = hs_c_pipe[hshift_idx];
 
