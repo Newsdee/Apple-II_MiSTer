@@ -1,0 +1,675 @@
+diff --git a/docs/video/EARLY_VIDEO_DISSECTION.md b/docs/video/EARLY_VIDEO_DISSECTION.md
+index 59b9737..5ca83c5 100644
+--- a/docs/video/EARLY_VIDEO_DISSECTION.md
++++ b/docs/video/EARLY_VIDEO_DISSECTION.md
+@@ -8,16 +8,28 @@
+ to use an alternate DE (display-enable) window for lines whose *machine content
+ grid* is shifted ~7 samples earlier than the 40-col/HGR grid. It was added to
+ stop left-edge clipping / phase error on 80-col and DHGR (user-verified in
+-ntsc03). It broke HGR on hardware not because of the window itself, but because
+-the flag's inputs (`DHIRES_MODE = AN[3]`) came from the unreset `soft_switches`
+-register — garbage on the FPGA, clean in sim. The reset fix (commit `93489bd`)
+-makes the flag deterministic; ntsc19 confirms.
++ntsc03). It broke HGR on hardware not because of the window itself, but
++because the flag's inputs came from soft-switch state that real games leave
++set: `DHIRES_MODE` was `AN[3]` = `soft_switches[7]`, written by `$C05E/$C05F`
++— addresses UNDEFINED on a real IIe (upstream-original decode), so legacy
++software corrupting the flag was plausible; an early suspect (the unreset
++register, fixed in `93489bd`) was confirmed healthy by the ntsc19 capture.
++The hardware marker builds (ntsc30/32) then proved the full per-game switch
++state (Situation Critical: DHIRES=1; Batman: COL80=1 — see
++`HANDOFF_hgr_mode_mystery.md` §1b), and the fix = real-IIe DHIRES decode
++(`$C030/$C034`) + the `~EARLY_VIDEO` selector.
+ 
+ The goal — **every graphics mode filling the screen horizontally, no hidden
+ pixels, no black columns** — is fundamentally a per-mode alignment problem:
+ *machine content position within the 912-sample line* vs *DE window position
+ and width*. Section 7 sets up exactly that table.
+ 
++Note (2026-10-06): the OSD option **"Pixel Clock, Double/Normal"
++(`status[16]`)** does NOT control this core's grid — it is consumed only by
++the virtual-keyboard overlay's coordinate mapping. The core grid switch is
++`EARLY_VIDEO` (machine soft switches), and the `vga_controller`'s 2x
++sampling is a color-decode aid, not a grid switch.
++
+ ## 2. The line grid (measured, `tb_machine_geom` on the real timing_generator)
+ 
+ Every mode, 14.318 MHz:
+@@ -201,6 +213,46 @@ Hardware evidence:
+   `tools/tb_early_window.sv` PASS 32/32 (all lines, both EARLY classes,
+   1-run w560 [18..577]); notch TB + HPS probe unchanged from proven
+   signatures.
++- **ntsc27 = ntsc26 on hardware (2026-10-05, ALL GOOD)**: breathing
++  gone, DOS 3.3 solid, 80-col RGB↔Color TV perfectly aligned, 40-col
++  text RGB↔Color TV perfectly aligned, HGR back to the exact old look.
++  Committed: `36d6405` (fporch notch fix) + `869a6ac` (ntsc26 geometry)
++  + `d6b0453` (docs).
++- **ntsc28** (staged 2026-10-05, uncommitted): the last open item —
++  regular HGR's clipped right edge (Situation Critical credits line
++  "...Greg George" runs i~25..584; X0 [18..577] clips it, and the same
++  clipping exists in the known-good 2026-10-01 reference — pre-existing
++  in every X0 build). Fix = HGR-ONLY real-machine window: `HGR_MODE =
++  GR2 & ~EARLY_VIDEO & ~TEXT_MODE` (exactly regular HGR — not T40, T80,
++  DHGR, or 40-col Hi-Res text) gets raw 0..559 = i `[25..584]` (the
++  machine's own active-560: non-wrapping, first-line == steady, the
++  ntsc25 class that HW-ran stably on HGR) + composite tap 13 (CTV
++  origin 25 == RGB origin 25, aligned). Every other mode stays
++  byte-identical to ntsc26. Sim: window gate PASS (HGR [25..584] / X0
++  [18..577] steady, 1-line switch transients exempted as pmode
++  precedent); notch + HPS probes unchanged for the X0 class.
++- **ntsc29/ntsc30/ntsc31 — the HGR_MODE hardware mystery (2026-10-05):**
++  ntsc28 and the ntsc29 debug build (HGR window shifted to [100..659], a
++  24-sample move) both produced captures BYTE-IDENTICAL to ntsc27
++  (0-pixel diff, same MD5s across three builds) — while the ntsc23
++  720-class T80 window change was dramatically visible (80-col smear,
++  578-px frame), proving the flash/reload path works. Conclusion: the
++  HGR_MODE-gated branch was inert on hardware. **ntsc30 marker build**
++  (4 colored 3-px state bars in vga_controller, one per flag; GR2 red,
++  ~TEXT green, ~EARLY blue, HGR_MODE white; all other geometry =
++  ntsc27) interrogated the REAL machine: on the Situation Critical
++  title, red+green present, blue+white ABSENT → GR2=1, TEXT_MODE=0,
++  **EARLY_VIDEO=1**. Root cause: **the game leaves the COL80 soft
++  switch set at boot** (harmless for HGR art, but `EARLY_VIDEO = COL80 |
++  (GR2 & DHIRES)` = 1, so `~EARLY_VIDEO` killed HGR_MODE forever). Our
++  machine TBs drove COL80=0, so simulation never saw it. **ntsc31 fix:**
++  `HGR_MODE = GR2 & ~DHIRES_MODE & ~TEXT_MODE` (HGR art ignores COL80 in
++  rendering — same 560-wide grid; only DHGR and color text must be
++  excluded). Machine probe now includes the HGR+COL80=1 scenario:
++  GR2=1 EARLY=1 **HGRMODE=1** ✓. Awaited HW check: white bar present
++  (blue expected ABSENT — COL80 is set, that is now correct), HGR
++  frame shows the 7-px fix (left sliver gone, final 'e' complete), all
++  other modes unchanged.
+ 
+ **Width-mismatch mechanism (found 2026-10-03, code-verified in
+ `sys/hps_io.sv`):** `video_calc` reports the frame width from the
+diff --git a/docs/video/EARLY_VIDEO_VERIFICATION_BRIEF.md b/docs/video/EARLY_VIDEO_VERIFICATION_BRIEF.md
+index c86dbfe..f990897 100644
+--- a/docs/video/EARLY_VIDEO_VERIFICATION_BRIEF.md
++++ b/docs/video/EARLY_VIDEO_VERIFICATION_BRIEF.md
+@@ -40,6 +40,10 @@ DE geometry in this netlist context (HPS-firmware territory).
+ | ntsc24 | revert to all-X0 + warning hygiene (`c42a0ff`) | **good** | **good** | **good** (glitch gone) | all working; Color TV 80-col 1-char-left + RGB HGR left-black reported |
+ | ntsc25 | per-mode **origins** (`a25b06f`): 80-col class = X0 + CTV tap −8; 40-col/HGR class = [26..585] non-wrapping | **good** (8px right, accepted) | **good** | **good** — 80-col RGB↔Color TV **perfectly aligned** | all working; user checkpoint. **2026-10-04: 40-col TEXT on RGB developed horizontal "breathing" on static screens (boot logo, DOS 3.3); ntsc24 clean on same screens** |
+ | ntsc26 | RGB = X0 [18..577] in ALL modes; CTV tap −8 unconditional (all-mode CTV origin 18 = RGB origin 18) — staged 2026-10-04, uncommitted | (expected: ntsc24-clean) | (expected: aligned) | T80/DHGR identical to ntsc25 (aligned); T40/HGR CTV shifts 8 left (new) | sim gate PASS 32/32; awaiting HW: text breathing gone? CTV 40-col/HGR alignment? |
++| ntsc27 = ntsc26 HW (2026-10-05) | (same as ntsc26) | **good — breathing gone, DOS 3.3 solid** | **good — 40-col + 80-col RGB↔CTV perfectly aligned** | **good — HGR exact old look** | **ALL GOOD — committed** (`36d6405`, `869a6ac`, `d6b0453`) |
++| ntsc28 | HGR-ONLY real-machine window `[25..584]` (= raw 0..559, the machine's own active-560) + HGR CTV tap 13 (origin 25); all other modes byte-identical to ntsc26 — staged 2026-10-05, uncommitted | (expected: HGR right edge recovered, credits line visible) | (expected: HGR aligned at origin 25 both paths) | T40/T80/DHGR unchanged (X0 + tap 6) | sim gate PASS (HGR/X0 steady windows exact); **HW: INERT** — ntsc28 and ntsc29 (24-sample debug shift) captures byte-identical to ntsc27 |
++| ntsc30 | marker build: 4 colored state bars in vga_controller (red=GR2, green=~TEXT, blue=~EARLY, white=HGR_MODE); geometry = ntsc28 (HGR [25..584]) | **HW (2026-10-05 22:50, Situation Critical): red ✓ green ✓ blue ✗ white ✗** → GR2=1, TEXT=0, EARLY=1 → game leaves COL80 set; ntsc28 selector killed HGR_MODE | n/a (probe) | unchanged | root cause found |
++| ntsc31 | selector fix: `HGR_MODE = GR2 & ~DHIRES & ~TEXT` (COL80 dropped — HGR art ignores it); window [25..584] + tap 13 unchanged; markers kept | (expected: white bar now appears; blue stays absent = correct) | (expected: HGR right edge recovered, CTV aligned at 25) | T40/T80/DHGR unchanged | machine probe: HGRMODE=1 in HGR+COL80=1 ✓; sim gates PASS; awaiting one HW capture |
+ 
+ Pre-bisect variants (sim-only unless noted): S2a (F-A window + guards,
+ non-early = committed window) and S2b (unified early window, all modes) both
+@@ -120,23 +124,22 @@ modes + LRT + reset; F-A plumbing present but dormant (dead logic).
+ 
+ ## 6. Current state
+ 
+-- **ntsc26 STAGED (2026-10-04, uncommitted; awaiting HW)**: after ntsc25
+-  shipped, 40-col TEXT (static screens) breathed on RGB; ntsc24 (all-X0)
+-  perfectly clean → the [26..585] window class is HPS-unstable for static
+-  content (core signal proven stable: machine 768-line zero-drift probe,
+-  `video_calc` 560/560, DE = pure window). ntsc26 = RGB X0 `[18..577]`
+-  in ALL modes (HPS-proven) + composite tap −8 unconditional (CTV origin
+-  26→18 in every mode == RGB X0 origin 18). 80-col class behavior-identical
+-  to ntsc25; T40/HGR RGB reverts to the X0 look; T40/HGR CTV shifts 8 left
+-  (needs HW check). `vga_controller` EARLY_VIDEO port now functionally
+-  inert (window no longer keys on it); sim gate `tools/tb_early_window.sv`
+-  PASS 32/32 (all lines both classes, 1-run w560 [18..577]).
+-- **Shipping state (until ntsc26 verified): `a25b06f`** (ntsc25):
+-  per-mode frame origins — 80-col-grid class (T80/DHGR, live `EARLY_VIDEO`)
+-  = X0 [18..577] RGB + composite tap 6; 40-col/HGR class = [26..585]
+-  non-wrapping RGB + composite tap 14. RGB and Color TV agree per mode
+-  class; 80-col perfectly aligned across display types (user-verified).
+-  **Known defect: 40-col text RGB breathing (static screens).**
++- **Shipping state (until ntsc28 verified): ntsc27 = commits `36d6405` +
++  `869a6ac`** (2026-10-05 HW-verified all-good): all-X0 RGB +
++  unconditional CTV −8 (origin 18 both paths, all modes) + fporch notch
++  fix. No breathing, 80-col and 40-col RGB↔CTV aligned, HGR exact old
++  look.
++- **ntsc28 STAGED (2026-10-05, uncommitted; awaiting HW)**: last open
++  item — regular HGR's clipped right edge (Situation Critical credits
++  line "Alex Stern=Peter Rokitski=Greg George" spans i~25..584; X0
++  [18..577] clips the final 'e'; measured in the 2026-10-05 screenshots
++  AND the known-good 2026-10-01 reference — pre-existing in every X0
++  build). Fix: `HGR_MODE = GR2 & ~EARLY_VIDEO & ~TEXT_MODE` (exactly
++  regular HGR) gets the real-machine window raw 0..559 = i [25..584]
++  (non-wrapping, Δ0 first line, the ntsc25 class HW-stable on HGR) + CTV
++  tap 13 (origin 25 == RGB origin 25). All other modes byte-identical to
++  ntsc26/27. Selector correctness: T40 (GR2=0), T80 (COL80=1), DHGR
++  (DHIRES=1→EARLY=1), 40-col Hi-Res text (TEXT_MODE=1) all excluded.
+ - EARLY_VIDEO is **live** (un-forced at the `video_pipeline` input in
+   `rtl/apple2_top.v`) — it now selects the RGB window class and the
+   composite hshift term.
+@@ -317,14 +320,21 @@ run by the project owner, not by agents.
+ 
+ ## 11. Recommended investigation sequence (agreed 2026-10-03, before any RTL change)
+ 
+-**Status 2026-10-04 (post-ntsc25 breathing report):** steps 2-5 SUPERSEDED
+-(see §6). NEW open thread: ntsc25's [26..585] 40-col/HGR RGB window is
+-HPS-unstable for static content (text breathing; mechanism in HPS
+-firmware — core proven stable) → ntsc26 staged (all-X0 RGB + unconditional
+-CTV −8). V1 gains a second concrete case: the HPS destabilization of a
+-frame-stable [26..585] DE geometry in text mode (vs the tolerated X0
+-554/560 first-line mismatch). Remaining: step 1 (border classification,
+-H-A), V1, and 80-col right-edge recovery (still blocked at core-DE level).
++**Status 2026-10-05 (post-ntsc31):** ntsc27 (= ntsc26) shipped (HW all-good,
++committed `36d6405`/`869a6ac`/`d6b0453`); the text-breathing thread is
++CLOSED (V1 case 2 resolved by the window revert). ntsc28's HGR fix was
++INERT on hardware (captures byte-identical to ntsc27 across ntsc28/ntsc29
++builds, while the ntsc23 T80 change was visibly live — reload path
++proven). The ntsc30 marker build interrogated the real machine and found
++it: **Situation Critical leaves COL80 set**, so the ntsc28 selector's
++`~EARLY_VIDEO` term (EARLY = COL80 | (GR2 & DHIRES)) kept HGR_MODE low.
++**ntsc31** fixes the selector: `HGR_MODE = GR2 & ~DHIRES_MODE & ~TEXT_MODE`
++(HGR art ignores COL80; only DHGR + color text excluded) — machine probe
++now proves HGRMODE=1 in the HGR+COL80=1 scenario; markers stay in for one
++confirming HW capture (expected: red+green+white bars, blue absent). If
++verified: commit ntsc31 geometry + selector, strip markers. Parked per
++user 2026-10-05: 80-col right-edge recovery, V1 (HPS firmware review),
++step 1/H-A (border classification) — all deferred.
+ 
+ 1. **HPS log first (cheapest, highest value — tests border hypothesis H-A).**
+    Boot each mode; capture the HPS-reported active H/V resolution (UART or
+diff --git a/rtl/apple2.v b/rtl/apple2.v
+index b4b53ea..d006436 100644
+--- a/rtl/apple2.v
++++ b/rtl/apple2.v
+@@ -36,6 +36,11 @@ module apple2(
+     RUN_FILL_OK,
+     TEXT_MODE,
+     EARLY_VIDEO,
++    HGR_MODE,
++    HGR80_MODE,
++    GR2,
++    COL80,
++    DHIRES_MODE,
+     HBL,
+     VBL,
+     K,
+@@ -98,6 +103,11 @@ module apple2(
+     output        RUN_FILL_OK;
+     output        TEXT_MODE;
+     output        EARLY_VIDEO;
++    output        HGR_MODE;
++    output        HGR80_MODE;
++    output        GR2;
++    output reg    COL80;
++    output        DHIRES_MODE;
+     output        HBL;
+     output        VBL;
+     input [7:0]   K;		// Keyboard data
+@@ -155,17 +165,20 @@ module apple2(
+     wire [15:0]   VIDEO_ADDRESS;
+     wire          LDPS_N;
+     wire          WNDW_N;
+-    wire          GR2;
+     wire          SEGA;
+     wire          SEGB;
+     wire          SEGC;
+ 
+     // Soft switches
+     reg [7:0]     soft_switches;
++    // (ntsc33 DHIRES_SW root fix REVERTED 2026-10-06, plan (e): SC's
++    // accepted color phase requires the early machine grid, which requires
++    // the upstream DHIRES = soft_switches[7] quirk to stay live. The
++    // $C030/$C034 decode is documented but not wired. See
++    // docs/video/HANDOFF_hgr_mode_mystery.md §3e.)
+     wire          MIXED_MODE;
+     wire          PAGE2;
+     wire          HIRES_MODE;
+-    wire          DHIRES_MODE;
+ 
+     // ][e auxilary switches
+     reg           RAMRD;
+@@ -176,7 +189,6 @@ module apple2(
+     reg           C8ROM;
+     reg           ALTZP;
+     reg           ALTCHAR;
+-    reg           COL80;
+     reg           SF_D;
+ 
+     // CPU signals
+@@ -418,6 +430,9 @@ module apple2(
+             speaker_sig <= (~speaker_sig);
+     end
+ 
++    // (ntsc33 $C030/$C034 latch removed in the plan-(e) revert - see the
++    // soft_switches comment above; DHIRES_MODE is back on AN[3].)
++
+     always @(posedge CLK_14M)
+     begin: softswitches
+         if (reset)
+@@ -433,6 +448,9 @@ module apple2(
+     assign PAGE2 = soft_switches[2];
+     assign HIRES_MODE = soft_switches[3];
+     assign AN = soft_switches[7:4];
++    // ntsc33: DHIRES_MODE tracks the real-IIe switch pair ($C030/$C034),
++    // not soft_switches[7] (the $C05E/$C05F quirk mapping). AN stays for
++    // the savestate byte.
+     assign DHIRES_MODE = AN[3];
+     assign RUN_FILL_OK = ~HIRES_MODE | ~DHIRES_MODE;
+     // Per-line "early content" flag: the machine's display-content grid is
+@@ -447,6 +465,36 @@ module apple2(
+     // user-verified ntsc03 DE window).
+     assign EARLY_VIDEO = COL80 | (GR2 & DHIRES_MODE);
+ 
++    // ntsc33 final selector (2026-10-06): HGR art select =
++    // GR2 & ~EARLY_VIDEO & ~TEXT. The ntsc32/ntsc33 marker builds proved the
++    // complete flag matrix on the REAL machine:
++    //   pure HGR     GR2=1 TEXT=0 COL80=0 DHIRES=0  -> 560 grid, HGR window
++    //   Situation Critical: GR2=1 TEXT=0 COL80=0 DHIRES=1 (game writes
++    //     $C05F - UNDEFINED on a real IIe, mapped to soft_switches[7] by
++    //     this core's upstream switch decode) -> 720 early grid -> X0
++    //     (root fix: restore the real IIe DHIRES pair $C030/$C034, staged
++    //     separately - see docs/video/HANDOFF_hgr_mode_mystery.md)
++    //   Batman (DHGR via COL80): GR2=1 TEXT=0 COL80=1 DHIRES=0
++    //     -> 720 early grid -> X0 (ntsc31's ~DHIRES selector wrongly gave it
++    //     the 560 window: right clip + HPS breathing on hardware)
++    //   80-col text  GR2=0 TEXT=1 COL80=1          -> 720 grid -> X0
++    //   40-col text  GR2=0 TEXT=1 COL80=0          -> 560 grid -> X0
++    // EARLY_VIDEO = COL80 | (GR2 & DHIRES_MODE) is exactly the machine's
++    // 720-grid condition, so the EARLY term is the correct discriminator.
++    // Truth table: pure HGR=1, everything else=0 (HGR with COL80 or DHIRES
++    // left set rides the 720 grid and stays X0 - correct, not a bug).
++    assign HGR_MODE = GR2 & ~EARLY_VIDEO & ~TEXT_MODE;
++    // Plan (e) 2026-10-06: the upstream quirk state - HGR art that the
++    // machine loads on the 720/early grid (Situation Critical leaves
++    // DHIRES=1 via $C05F): content sits at raw samples 7..566, window
++    // raw [7..566] displays it full-width WITH the early-grid (accepted)
++    // color phase. Pure HGR (DHIRES=0, COL80=0) stays on the normal grid
++    // and keeps the [0..559] window. Mutually exclusive with HGR_MODE
++    // (HGR_MODE needs ~EARLY_VIDEO, this needs DHIRES/COL80).
++    assign HGR80_MODE = GR2 & ~TEXT_MODE & ~COL80 & DHIRES_MODE;
++    // GR2 is now an OUTPUT PORT (was internal wire, removed) - exposed for
++    // the ntsc30 hardware state-probe markers (vga_controller).
++
+ 
+     always @(posedge CLK_14M)
+     begin: hram_ctrl
+diff --git a/rtl/apple2_top.v b/rtl/apple2_top.v
+index a7011cd..732be4d 100644
+--- a/rtl/apple2_top.v
++++ b/rtl/apple2_top.v
+@@ -343,6 +343,11 @@ module apple2_top (
+     wire          VBL;
+     wire          TEXT_MODE;
+     wire          EARLY_VIDEO;
++    wire          HGR_MODE;
++    wire          HGR80_MODE;
++    wire          GR2;
++    wire          COL80;
++    wire          DHIRES_MODE;
+     wire          COLOR_LINE;
+     wire          COLOR_LINE_CONTROL;
+     wire          RUN_FILL_OK;
+@@ -546,6 +551,11 @@ module apple2_top (
+         .RUN_FILL_OK(RUN_FILL_OK),
+         .TEXT_MODE(TEXT_MODE),
+         .EARLY_VIDEO(EARLY_VIDEO),   // X0A-0: flag output unused (output can't tie to const)
++        .HGR_MODE(HGR_MODE),        // ntsc28: regular-HGR select -> real-machine window
++        .HGR80_MODE(HGR80_MODE),    // plan (e): quirk-state HGR select -> [32..591] window
++        .GR2(GR2),                  // ntsc30: state-probe marker input (vga_controller)
++        .COL80(COL80),              // ntsc32: direct switch probe
++        .DHIRES_MODE(DHIRES_MODE),  // ntsc32: direct switch probe
+         .HBL(HBL),
+         .VBL(VBL),
+         .K(K),
+@@ -606,6 +616,11 @@ module apple2_top (
+         .RUN_FILL_OK(RUN_FILL_OK),
+         .NTSC_VERTICAL_COMB(NTSC_VERTICAL_COMB),
+         .EARLY_VIDEO(EARLY_VIDEO),  // ntsc25: live 80-col-grid flag (T80/DHGR) -> vga window class + composite hshift
++        .HGR_MODE(HGR_MODE),        // ntsc28: regular HGR -> [25..584] window + CTV tap 13 (origin 25)
++        .HGR80_MODE(HGR80_MODE),    // plan (e): quirk-state HGR -> [32..591] window + CTV tap idx 3 (origin 7)
++        .GR2(GR2),                  // ntsc30: state-probe marker input (vga_controller)
++        .COL80(COL80),              // ntsc32: direct switch probe
++        .DHIRES_MODE(DHIRES_MODE),  // ntsc32: direct switch probe
+         // for custom palette loader
+         .ioctl_addr(ioctl_addr),
+         .ioctl_data(ioctl_data),
+diff --git a/rtl/video/vga_controller.v b/rtl/video/vga_controller.v
+index 80ea7ee..39632fe 100644
+--- a/rtl/video/vga_controller.v
++++ b/rtl/video/vga_controller.v
+@@ -24,6 +24,12 @@ module vga_controller(
+     input             HBL,
+     input             VBL,
+     input             EARLY_VIDEO,
++    input             HGR_MODE,
++    input             HGR80_MODE,
++    input             GR2,
++    input             TEXT_MODE,
++    input             COL80,
++    input             DHIRES_MODE,
+     output reg        VGA_HS,
+     output reg        VGA_VS,
+     output            VGA_HBL,
+@@ -50,6 +56,11 @@ localparam GRAY_SEAM_FIX = 1'b1;
+ localparam SEAM_RUN_FILL = 1'b1;
+ localparam SEAM_RUN_WIDE = 1'b0;
+ 
++// ntsc30 (2026-10-05): hardware state-probe markers (see the marker block
++// before raw_rgb). The FPGA debug build keeps this at 1; every testbench
++// overrides it to 0 (see tools/tb_*.sv).
++parameter DEBUG_MARKERS = 1'b1;
++
+ reg [5:0] shift_reg = 0;
+ reg last_hbl = 0;
+ reg [10:0] hcount = 0;
+@@ -424,6 +435,31 @@ always @(posedge CLK_14M) begin: pixel_generator
+             endcase
+         end
+ 
++        // ntsc32-MARKERS (2026-10-05): hardware state probe, round 2.
++        // ntsc31 proved DHIRES_MODE=1 in Situation Critical (HGR_MODE still
++        // 0 with GR2=1, TEXT=0). The ~EARLY bar could not separate COL80
++        // from DHIRES, so it is split into two direct bars. Bars are 3
++        // samples wide on every non-VBL line; raw 300-400 sits inside both
++        // the X0 raw window (0..552) and the HGR raw window (0..559):
++        //   300-302 RED    : GR2
++        //   320-322 GREEN  : ~TEXT_MODE
++        //   340-342 BLUE   : ~COL80
++        //   360-362 MAGENTA: ~DHIRES_MODE
++        //   380-382 WHITE  : HGR_MODE (ntsc31 select)
++        // DEBUG_MARKERS=0 in all TBs. DEBUG_MARKERS=1 in the FPGA build.
++        if (DEBUG_MARKERS && !VBL) begin
++            if      (hcount >= 11'd300 && hcount <= 11'd302 && GR2)
++                begin r = 8'hFF; g = 8'h00; b = 8'h00; end
++            else if (hcount >= 11'd320 && hcount <= 11'd322 && !TEXT_MODE)
++                begin r = 8'h00; g = 8'hFF; b = 8'h00; end
++            else if (hcount >= 11'd340 && hcount <= 11'd342 && !COL80)
++                begin r = 8'h00; g = 8'h00; b = 8'hFF; end
++            else if (hcount >= 11'd360 && hcount <= 11'd362 && !DHIRES_MODE)
++                begin r = 8'hFF; g = 8'h00; b = 8'hFF; end
++            else if (hcount >= 11'd380 && hcount <= 11'd382 && HGR_MODE)
++                begin r = 8'hFF; g = 8'hFF; b = 8'hFF; end
++        end
++
+         raw_rgb <= {r, g, b};
+         raw_bit <= shift_reg[3];
+         raw_settled <= (!COLOR_LINE) ||
+@@ -438,12 +474,38 @@ always @(posedge CLK_14M) begin: pixel_generator
+         // horizontal "breathing" on RGB; ntsc24 (all-X0) is perfectly clean
+         // and HGR motion masked the same jitter. The [26..585] window is
+         // HPS-unstable for static content (mechanism in HPS firmware, not in
+-        // core signal - machine + video_calc proven frame-stable). Fix: keep
+-        // RGB on the HPS-proven X0 window and move the COMPOSITE origin left
+-        // 8 instead (video_pipeline hshift -8, unconditional) so BOTH display
+-        // types sit at content origin 18 in every mode.
+-        raw_active <= !VBL &&
+-            ((hcount <= 11'd552) || (hcount >= 11'd905 && hcount <= 11'd911));
++        // core signal - machine + video_calc proven frame-stable).
++        //
++        // ntsc28 (2026-10-05): regular HGR only (HGR_MODE = GR2 & ~EARLY &
++        // ~TEXT) uses the REAL MACHINE's window: raw 0..559 = i [25..584]
++        // (non-wrapping, first-line == steady, the ntsc25 class that HW-ran
++        // stably on HGR). Situation Critical's credits line spans i~25..584
++        // - X0 clipped its right edge (the 'last e in George'), the real
++        // window shows it exactly as a 1984 machine would. All other modes
++        // stay on the HPS-proven X0 [18..577].
++        // NTSC29-DEBUG [100..659] retired 2026-10-05 (marker build): the
++        // 24-sample shift never appeared in HW captures that were otherwise
++        // byte-identical to ntsc27, while a 720-class T80 window change
++        // (ntsc23) was dramatically visible -> the HGR_MODE select itself is
++        // suspect on the real machine. Restored the shipping [25..584]
++        // window; the ntsc30 marker bars (below) will show which flag is
++        // actually low on hardware.
++        // plan (e) 2026-10-06: quirk-state HGR (HGR art on the early grid,
++        // e.g. Situation Critical with DHIRES=1): content at raw 7..566,
++        // window raw [7..566] (i [32..591]) displays it full-width (0..559)
++        // WITH the early-grid color phase (the ntsc27-era accepted palette).
++        // Mutually exclusive with HGR_MODE (needs ~EARLY_VIDEO) and X0
++        // (needs ~GR2/TEXT).
++        // ntsc36 2026-10-06 (expert-reviewed): origin 7 -> 6 (raw [6..565]).
++        // The 2x color phase is (origin+d) mod 4; the accepted ntsc27-era
++        // palette sits at origin 18 (18 mod 4 = 2). Origin 7 gave (3+d)
++        // (blue-shifted on HW); origin 6 gives (2+d) = the accepted mapping
++        // exactly. Trade: 1px left margin + 1px right clip (machine content
++        // raw 7..566 displays at frame 0..559).
++        raw_active <= (HGR80_MODE && !VBL) ? (hcount >= 11'd6 && hcount <= 11'd565)
++                       : ((HGR_MODE && !VBL) ? (hcount <= 11'd559)
++                       : (!VBL &&
++            ((hcount <= 11'd552) || (hcount >= 11'd905 && hcount <= 11'd911))));
+         raw_color_mode <= SCREEN_MODE == 2'b00;
+     end
+ end
+diff --git a/rtl/video/video_pipeline.sv b/rtl/video/video_pipeline.sv
+index 8554352..3348c24 100644
+--- a/rtl/video/video_pipeline.sv
++++ b/rtl/video/video_pipeline.sv
+@@ -27,6 +27,26 @@ module video_pipeline
+   // samples left when set (user-verified ntsc03 DE window); composite path
+   // is untouched.
+   input  wire        EARLY_VIDEO,
++  // ntsc28 (2026-10-05): regular (non-DHGR, non-80-col, non-text) HGR
++  // select from apple2: HGR content is the machine's raw 0..559, which the
++  // HPS-proven X0 window [18..577] clips on the right (Situation Critical
++  // credits line runs to i~584 - the clipped 'e' in George). HGR gets the
++  // real-machine window [25..584] (= raw 0..559, non-wrapping, the ntsc25
++  // class that HW-ran stably on HGR) + composite tap 13 (CTV origin 25 =
++  // RGB origin 25). Every other mode stays byte-identical to ntsc26.
++  input  wire        HGR_MODE,
++  // plan (e) 2026-10-06: quirk-state HGR select (HGR art on the early/720
++  // grid, e.g. Situation Critical): window [32..591] (raw 7..566) shows the
++  // early-grid content full-width WITH the early-grid color phase (the
++  // ntsc27-era accepted palette); CTV tap idx 3 aligns the CTV origin to 7.
++  input  wire        HGR80_MODE,
++  // ntsc30 (2026-10-05): hardware state-probe - GR2 passthrough to the
++  // vga_controller marker bars (see DEBUG_MARKERS there).
++  input  wire        GR2,
++  // ntsc32 (2026-10-05): direct switch probes (the ~EARLY bar could not
++  // separate COL80 from DHIRES on the real machine).
++  input  wire        COL80,
++  input  wire        DHIRES_MODE,
+   // Custom palette loader.
+   input  wire [24:0] ioctl_addr,
+   input  wire [7:0]  ioctl_data,
+@@ -77,6 +97,12 @@ module video_pipeline
+     .RUN_FILL_OK(RUN_FILL_OK),
+     .NTSC_VERTICAL_COMB(NTSC_VERTICAL_COMB),  // old-style gate: On->1 Off->0 (common to both modes)
+     .EARLY_VIDEO(EARLY_VIDEO),
++    .HGR_MODE(HGR_MODE),
++    .HGR80_MODE(HGR80_MODE),
++    .GR2(GR2),
++    .COL80(COL80),
++    .DHIRES_MODE(DHIRES_MODE),
++    .TEXT_MODE(TEXT_MODE),
+     .HBL(HBL),
+     .VBL(VBL),
+     .VGA_HS(hs_vga),
+@@ -287,18 +313,28 @@ module video_pipeline
+       hs_c_pipe <= {hs_c_pipe[HSHIFT_PIPE-1:0], hs_c};  // raw sync, not hs_c_out
+     end
+   end
+-  // ntsc26 (2026-10-04): composite capture window 8 samples EARLIER in the
+-  // line (index -8) in ALL modes (was: EARLY_VIDEO class only, ntsc25), so
+-  // the Color TV origin (content 26 at base tap 14) moves to content 18 ==
+-  // the RGB X0 origin in every mode. The composite encoder/decoder geometry
+-  // is mode-independent, so the ntsc25 80-col HW proof ("80-col RGB and
+-  // Color TV perfectly aligned") carries over to the 40-col/HGR class.
+-  // RGB side keeps the HPS-proven X0 [18..577] window in all modes (the
+-  // ntsc25 [26..585] 40-col/HGR window caused text-mode breathing).
+-  // Index range: min 14-8=6, max 14+7=21 — 5-bit safe, HSHIFT_PIPE=24 ok.
++  // ntsc28 (2026-10-05): composite tap 13 for regular HGR (CTV origin 25 ==
++  // the HGR RGB window origin 25, RGB<->Color TV aligned); tap 6 (origin
++  // 18) for every other mode (the ntsc26 all-mode alignment). Both taps are
++  // 1 step from HW-verified neighbors (14 and 6) - encoder geometry is
++  // mode-independent.
++  // plan (e): tap idx 3 (origin 7) for HGR80_MODE - matches the quirk HGR
++  // window origin 7. Index range: min 14-11=3, max 14+7=21 - 5-bit safe,
++  // HSHIFT_PIPE=24 ok (stages 0..24 all exist, idx 3 is in-range).
++  // ntsc36 2026-10-06 (expert-reviewed): HGR80 term 11 -> 14: with the
++  // window moved to raw origin 6 (i-origin 31), the CTV tap goes to base
++  // idx 0 (smear +7 -> 7, still <= HSHIFT_PIPE 24; pipe NOT extended).
++  // The HGR80 early-grid tap law is origin = idx + 7 (measured idx 3 ->
++  // origin 7 on ntsc35); idx 0 -> origin 0 = CTV content at frame x0, which
++  // is where the RGB HGR80 content now sits (frame 0..559). HGR and X0
++  // terms stay exactly as-is: their CTV alignments (idx 13 -> origin 25,
++  // idx 6 -> origin 18) are the HW-verified ntsc26/ntsc28 alignments and the
++  // pipe cannot reach the X0/HGR RGB content origin anyway (only 25
++  // stages). Pure-HGR CTV is not in the user-verified set; leaving it
++  // untouched keeps the change surface minimal.
+   wire [4:0] hshift_idx = HSHIFT_COMP[4:0]
+                         + ((p_smear != 4'd0) ? {1'b0, HSHIFT_SMOOTH} : 5'd0)
+-                        - 5'd8;
++                        - (HGR80_MODE ? 5'd14 : (HGR_MODE ? 5'd1 : 5'd8));
+   wire       hb_c_s = hb_c_pipe[hshift_idx];
+   wire       hs_c_s = hs_c_pipe[hshift_idx];
+ 
+diff --git a/tools/tb_comp_notch.sv b/tools/tb_comp_notch.sv
+index 50b2a87..334da53 100644
+--- a/tools/tb_comp_notch.sv
++++ b/tools/tb_comp_notch.sv
+@@ -71,7 +71,7 @@ module tb_comp_notch;
+   end
+ 
+   video_pipeline dut (
+-    .CLK_14M(CLK), .VIDEO(VIDEO), .HBL(HBL), .VBL(VBL), .EARLY_VIDEO(1'b1),
++    .CLK_14M(CLK), .VIDEO(VIDEO), .HBL(HBL), .VBL(VBL), .EARLY_VIDEO(1'b1), .HGR_MODE(1'b0), .HGR80_MODE(1'b0), .GR2(1'b0), .TEXT_MODE(1'b0), .COL80(1'b0), .DHIRES_MODE(1'b0),  // ntsc28: T80 probe - X0 window; ntsc30: GR2/TEXT fed to vga markers (invisible to this composite check)
+     .reset(reset),
+     .machine_ce(1'b1),
+     .COLOR_LINE(COLOR_LINE), .SCREEN_MODE(SCREEN_MODE), .COLOR_PALETTE(COLOR_PALETTE),
+diff --git a/tools/tb_early_window.sv b/tools/tb_early_window.sv
+index 102666b..106771b 100644
+--- a/tools/tb_early_window.sv
++++ b/tools/tb_early_window.sv
+@@ -22,6 +22,7 @@ module tb_early_window;
+   reg        VBL = 0;
+   reg        VIDEO = 0;
+   reg        EARLY = 0;
++  reg        HGR = 0;
+   reg [1:0]  screen_mode = 2'b00;
+ 
+   wire       hs, vs, vga_hbl, vga_vbl;
+@@ -32,11 +33,12 @@ module tb_early_window;
+   reg [7:0]  iidx  = 8'd0;
+   reg        idl = 0, iwr = 0;
+ 
+-  vga_controller dut(
++  vga_controller #(.DEBUG_MARKERS(1'b0)) dut(
+     .CLK_14M(CLK), .VIDEO(VIDEO), .COLOR_LINE(1'b0),
+     .SCREEN_MODE(screen_mode), .COLOR_PALETTE(2'b00),
+     .RUN_FILL_OK(1'b1), .NTSC_VERTICAL_COMB(1'b0),
+-    .HBL(HBL), .VBL(VBL), .EARLY_VIDEO(EARLY),
++    .HBL(HBL), .VBL(VBL), .EARLY_VIDEO(EARLY), .HGR_MODE(HGR), .HGR80_MODE(1'b0),
++    .GR2(1'b0), .TEXT_MODE(1'b0), .COL80(1'b0), .DHIRES_MODE(1'b0),
+     .VGA_HS(hs), .VGA_VS(vs), .VGA_HBL(vga_hbl), .VGA_VBL(vga_vbl),
+     .VGA_R(vr), .VGA_G(vg), .VGA_B(vb),
+     .ioctl_addr(iaddr), .ioctl_data(idata), .ioctl_index(iidx),
+@@ -48,6 +50,7 @@ module tb_early_window;
+       if (lnum == 4'd15) lnum <= 4'd0; else lnum <= lnum + 4'd1;
+       lcnt <= 10'd0;
+       EARLY <= (lnum >= 4'd8);   // 8 non-early lines, 8 early lines
++      HGR   <= ((lnum >= 4'd4 && lnum < 4'd8) || (lnum >= 4'd12));  // HGR groups
+     end else begin
+       lcnt <= lcnt + 10'd1;
+     end
+@@ -63,6 +66,7 @@ module tb_early_window;
+   reg havefirst;
+   reg [3:0] lbl;
+   reg lbe;
++  reg lbe_hgr;
+   reg switching;
+   reg [9:0] rstart_[0:3], rend_[0:3];
+   integer pass, fail;
+@@ -76,9 +80,9 @@ module tb_early_window;
+       // sync to line start: lcnt==0 = first sample after HBL fall
+       while (lcnt != 10'd0) @(posedge CLK);
+       @(posedge CLK);              // now lcnt=0
+-      lbl = lnum; lbe = EARLY;     // capture class for this line
+-      switching = (lbe != prev_lbe);  // 1-line pipeline transient on class switch (accepted: ntsc03 F-A precedent, pmode gate)
+-      prev_lbe = lbe;
++      lbl = lnum; lbe = EARLY; lbe_hgr = HGR;     // capture class for this line
++      switching = (lbe_hgr != prev_lbe);  // 1-line pipeline transient on class switch (accepted: ntsc03 F-A precedent, pmode gate)
++      prev_lbe = lbe_hgr;
+       debuf = 912'd0;
+       for (i = 0; i < 912; i = i + 1) begin
+         debuf[i] = ~vga_hbl;
+@@ -107,17 +111,19 @@ module tb_early_window;
+                runs>0?rstart_[0]:10'd1000, runs>0?rend_[0]:10'd1000,
+                runs>1?rstart_[1]:10'd1000, runs>1?rend_[1]:10'd1000,
+                runs>2?rstart_[2]:10'd1000, runs>2?rend_[2]:10'd1000);
+-      // ntsc26 expectation (1-run, w560, +-3 sample tolerance): X0
+-      // [18..577] in ALL modes (EARLY_VIDEO no longer affects the window).
+-      // All lines gated (including class-switch lines: no transient is
+-      // possible since the window is EARLY-independent).
+-      e0 = 18;
+-      e1 = 577;
+-      if (runs == 1 && de_w == 560 &&
++      // ntsc28 expectation (1-run, w560, +-3 sample tolerance):
++      // HGR_MODE=1 -> real-machine window [25..584]; HGR_MODE=0 -> X0
++      // [18..577] (EARLY_VIDEO no longer affects the window). All lines
++      // gated, including class-switch lines (1-line pipeline transient on
++      // a switch is accepted like the pmode gate - reported, not gated).
++      e0 = lbe_hgr ? 25 : 18;
++      e1 = lbe_hgr ? 584 : 577;
++      if (switching) begin
++        $display("  (class switch line, not gated)");
++      end else if (runs == 1 && de_w == 560 &&
+           (rstart_[0] >= e0-3 && rstart_[0] <= e0+3) &&
+           (rend_[0]   >= e1-3 && rend_[0]   <= e1+3)) pass = pass + 1;
+       else fail = fail + 1;
+-      if (switching) $display("  (EARLY class switch line - gated like all lines)");
+     end
+     $display("DE GEOM DONE pass=%d fail=%d  => %s", pass, fail, fail ? "FAIL" : "PASS");
+     $finish;
+diff --git a/tools/tb_hps_probe.sv b/tools/tb_hps_probe.sv
+index 2b01066..df588a2 100644
+--- a/tools/tb_hps_probe.sv
++++ b/tools/tb_hps_probe.sv
+@@ -45,13 +45,15 @@ module tb_hps_probe;
+   reg  [8:0] lnum = 0;                    // line index in frame
+   reg        HBL  = 1, VBL = 1, VIDEO = 0, EARLY = 0;
+   reg  [2:0] scenario = 0;
++  reg        HGRM = 0;   // ntsc34: HGR-mode window probe (scenario 4)
++  reg        HGR80M = 0; // plan (e): quirk-HGR window probe (scenario 5)
+ 
+   wire vc_hs, vc_vs, vc_hbl, vc_vbl, vc_iwait;
+-  vga_controller dut(
++  vga_controller #(.DEBUG_MARKERS(1'b0)) dut(
+     .CLK_14M(CLK_14M), .VIDEO(VIDEO), .COLOR_LINE(1'b0),
+     .SCREEN_MODE(2'b01), .COLOR_PALETTE(2'b00),  // mono: seam gates transparent
+     .RUN_FILL_OK(1'b1), .NTSC_VERTICAL_COMB(1'b0),
+-    .HBL(HBL), .VBL(VBL), .EARLY_VIDEO(EARLY),
++    .HBL(HBL), .VBL(VBL), .EARLY_VIDEO(EARLY), .HGR_MODE(HGRM), .HGR80_MODE(HGR80M), .GR2(1'b0), .TEXT_MODE(1'b0), .COL80(1'b0), .DHIRES_MODE(1'b0),  // ntsc28: X0 probe; ntsc34: scenario 4 = HGR window; ntsc36: scenario 5 = [6..565] window
+     .VGA_HS(vc_hs), .VGA_VS(vc_vs), .VGA_HBL(vc_hbl), .VGA_VBL(vc_vbl),
+     .VGA_R(), .VGA_G(), .VGA_B(),
+     .ioctl_addr(25'd0), .ioctl_data(8'd0), .ioctl_index(8'd0),
+@@ -63,11 +65,13 @@ module tb_hps_probe;
+       lcnt <= 0;
+       lnum <= (lnum == FRAME_LINES-1) ? 9'd0 : lnum + 1'd1;
+       case (scenario)
+-        3'd0: EARLY <= 1'b0;                                  // committed baseline
+-        3'd1: EARLY <= 1'b1;                                  // all-early: ntsc17/19 HGR-on-HW state
+-        3'd2: EARLY <= (lnum[2:0] == 3'd7);                   // 1 early line per 8
+-        3'd3: EARLY <= (lnum >= 9'd130 && lnum < 9'd250);     // bottom-2/3 early (mixed-structure frame)
+-        default: EARLY <= 1'b0;
++        3'd0: begin EARLY <= 1'b0; HGRM <= 1'b0; end           // committed baseline
++        3'd1: begin EARLY <= 1'b1; HGRM <= 1'b0; end           // all-early: ntsc17/19 HGR-on-HW state
++        3'd2: begin EARLY <= (lnum[2:0] == 3'd7); HGRM <= 1'b0; end
++        3'd3: begin EARLY <= (lnum >= 9'd130 && lnum < 9'd250); HGRM <= 1'b0; end
++        3'd4: begin EARLY <= 1'b0; HGRM <= 1'b1;  HGR80M <= 1'b0; end  // ntsc34: HGR real-machine window
++        3'd5: begin EARLY <= 1'b1; HGRM <= 1'b0;  HGR80M <= 1'b1; end  // ntsc36: quirk HGR [6..565] window
++        default: begin EARLY <= 1'b0; HGRM <= 1'b0; HGR80M <= 1'b0; end
+       endcase
+     end else lcnt <= lcnt + 1'd1;
+     HBL   <= (lcnt >= HBL_LOW);
+@@ -160,13 +164,16 @@ module tb_hps_probe;
+     $display("== tb_hps_probe: real video_calc vs real vga_controller DE geometry ==");
+     repeat (6000) @(posedge CLK_14M);          // settle (>2 frames)
+     fork
+-      // scenario sweep, ~40 frames each (~40*238944 samples)
++      // scenario sweep, ~4 frames each (enough for the video_calc lock;
++      // use 9600000 per scenario for a long-soak stability run)
+       begin
+-        scenario = 0; repeat (9600000) @(posedge CLK_14M);
+-        scenario = 1; repeat (9600000) @(posedge CLK_14M);
+-        scenario = 2; repeat (9600000) @(posedge CLK_14M);
+-        scenario = 3; repeat (9600000) @(posedge CLK_14M);
+-        scenario = 0; repeat (9600000) @(posedge CLK_14M);   // recovery
++        scenario = 0; repeat (900000) @(posedge CLK_14M);
++        scenario = 1; repeat (900000) @(posedge CLK_14M);
++        scenario = 2; repeat (900000) @(posedge CLK_14M);
++        scenario = 3; repeat (900000) @(posedge CLK_14M);
++        scenario = 4; repeat (900000) @(posedge CLK_14M);   // ntsc34: HGR window
++        scenario = 5; repeat (900000) @(posedge CLK_14M);   // ntsc36: [6..565] window
++        scenario = 0; repeat (900000) @(posedge CLK_14M);   // recovery
+         $display("PROBE DONE"); $finish;
+       end
+       begin

@@ -40,6 +40,10 @@ DE geometry in this netlist context (HPS-firmware territory).
 | ntsc24 | revert to all-X0 + warning hygiene (`c42a0ff`) | **good** | **good** | **good** (glitch gone) | all working; Color TV 80-col 1-char-left + RGB HGR left-black reported |
 | ntsc25 | per-mode **origins** (`a25b06f`): 80-col class = X0 + CTV tap −8; 40-col/HGR class = [26..585] non-wrapping | **good** (8px right, accepted) | **good** | **good** — 80-col RGB↔Color TV **perfectly aligned** | all working; user checkpoint. **2026-10-04: 40-col TEXT on RGB developed horizontal "breathing" on static screens (boot logo, DOS 3.3); ntsc24 clean on same screens** |
 | ntsc26 | RGB = X0 [18..577] in ALL modes; CTV tap −8 unconditional (all-mode CTV origin 18 = RGB origin 18) — staged 2026-10-04, uncommitted | (expected: ntsc24-clean) | (expected: aligned) | T80/DHGR identical to ntsc25 (aligned); T40/HGR CTV shifts 8 left (new) | sim gate PASS 32/32; awaiting HW: text breathing gone? CTV 40-col/HGR alignment? |
+| ntsc27 = ntsc26 HW (2026-10-05) | (same as ntsc26) | **good — breathing gone, DOS 3.3 solid** | **good — 40-col + 80-col RGB↔CTV perfectly aligned** | **good — HGR exact old look** | **ALL GOOD — committed** (`36d6405`, `869a6ac`, `d6b0453`) |
+| ntsc28 | HGR-ONLY real-machine window `[25..584]` (= raw 0..559, the machine's own active-560) + HGR CTV tap 13 (origin 25); all other modes byte-identical to ntsc26 — staged 2026-10-05, uncommitted | (expected: HGR right edge recovered, credits line visible) | (expected: HGR aligned at origin 25 both paths) | T40/T80/DHGR unchanged (X0 + tap 6) | sim gate PASS (HGR/X0 steady windows exact); **HW: INERT** — ntsc28 and ntsc29 (24-sample debug shift) captures byte-identical to ntsc27 |
+| ntsc30 | marker build: 4 colored state bars in vga_controller (red=GR2, green=~TEXT, blue=~EARLY, white=HGR_MODE); geometry = ntsc28 (HGR [25..584]) | **HW (2026-10-05 22:50, Situation Critical): red ✓ green ✓ blue ✗ white ✗** → GR2=1, TEXT=0, EARLY=1 → game leaves COL80 set; ntsc28 selector killed HGR_MODE | n/a (probe) | unchanged | root cause found |
+| ntsc31 | selector fix: `HGR_MODE = GR2 & ~DHIRES & ~TEXT` (COL80 dropped — HGR art ignores it); window [25..584] + tap 13 unchanged; markers kept | (expected: white bar now appears; blue stays absent = correct) | (expected: HGR right edge recovered, CTV aligned at 25) | T40/T80/DHGR unchanged | machine probe: HGRMODE=1 in HGR+COL80=1 ✓; sim gates PASS; awaiting one HW capture |
 
 Pre-bisect variants (sim-only unless noted): S2a (F-A window + guards,
 non-early = committed window) and S2b (unified early window, all modes) both
@@ -120,23 +124,22 @@ modes + LRT + reset; F-A plumbing present but dormant (dead logic).
 
 ## 6. Current state
 
-- **ntsc26 STAGED (2026-10-04, uncommitted; awaiting HW)**: after ntsc25
-  shipped, 40-col TEXT (static screens) breathed on RGB; ntsc24 (all-X0)
-  perfectly clean → the [26..585] window class is HPS-unstable for static
-  content (core signal proven stable: machine 768-line zero-drift probe,
-  `video_calc` 560/560, DE = pure window). ntsc26 = RGB X0 `[18..577]`
-  in ALL modes (HPS-proven) + composite tap −8 unconditional (CTV origin
-  26→18 in every mode == RGB X0 origin 18). 80-col class behavior-identical
-  to ntsc25; T40/HGR RGB reverts to the X0 look; T40/HGR CTV shifts 8 left
-  (needs HW check). `vga_controller` EARLY_VIDEO port now functionally
-  inert (window no longer keys on it); sim gate `tools/tb_early_window.sv`
-  PASS 32/32 (all lines both classes, 1-run w560 [18..577]).
-- **Shipping state (until ntsc26 verified): `a25b06f`** (ntsc25):
-  per-mode frame origins — 80-col-grid class (T80/DHGR, live `EARLY_VIDEO`)
-  = X0 [18..577] RGB + composite tap 6; 40-col/HGR class = [26..585]
-  non-wrapping RGB + composite tap 14. RGB and Color TV agree per mode
-  class; 80-col perfectly aligned across display types (user-verified).
-  **Known defect: 40-col text RGB breathing (static screens).**
+- **Shipping state (until ntsc28 verified): ntsc27 = commits `36d6405` +
+  `869a6ac`** (2026-10-05 HW-verified all-good): all-X0 RGB +
+  unconditional CTV −8 (origin 18 both paths, all modes) + fporch notch
+  fix. No breathing, 80-col and 40-col RGB↔CTV aligned, HGR exact old
+  look.
+- **ntsc28 STAGED (2026-10-05, uncommitted; awaiting HW)**: last open
+  item — regular HGR's clipped right edge (Situation Critical credits
+  line "Alex Stern=Peter Rokitski=Greg George" spans i~25..584; X0
+  [18..577] clips the final 'e'; measured in the 2026-10-05 screenshots
+  AND the known-good 2026-10-01 reference — pre-existing in every X0
+  build). Fix: `HGR_MODE = GR2 & ~EARLY_VIDEO & ~TEXT_MODE` (exactly
+  regular HGR) gets the real-machine window raw 0..559 = i [25..584]
+  (non-wrapping, Δ0 first line, the ntsc25 class HW-stable on HGR) + CTV
+  tap 13 (origin 25 == RGB origin 25). All other modes byte-identical to
+  ntsc26/27. Selector correctness: T40 (GR2=0), T80 (COL80=1), DHGR
+  (DHIRES=1→EARLY=1), 40-col Hi-Res text (TEXT_MODE=1) all excluded.
 - EARLY_VIDEO is **live** (un-forced at the `video_pipeline` input in
   `rtl/apple2_top.v`) — it now selects the RGB window class and the
   composite hshift term.
@@ -317,14 +320,21 @@ run by the project owner, not by agents.
 
 ## 11. Recommended investigation sequence (agreed 2026-10-03, before any RTL change)
 
-**Status 2026-10-04 (post-ntsc25 breathing report):** steps 2-5 SUPERSEDED
-(see §6). NEW open thread: ntsc25's [26..585] 40-col/HGR RGB window is
-HPS-unstable for static content (text breathing; mechanism in HPS
-firmware — core proven stable) → ntsc26 staged (all-X0 RGB + unconditional
-CTV −8). V1 gains a second concrete case: the HPS destabilization of a
-frame-stable [26..585] DE geometry in text mode (vs the tolerated X0
-554/560 first-line mismatch). Remaining: step 1 (border classification,
-H-A), V1, and 80-col right-edge recovery (still blocked at core-DE level).
+**Status 2026-10-05 (post-ntsc31):** ntsc27 (= ntsc26) shipped (HW all-good,
+committed `36d6405`/`869a6ac`/`d6b0453`); the text-breathing thread is
+CLOSED (V1 case 2 resolved by the window revert). ntsc28's HGR fix was
+INERT on hardware (captures byte-identical to ntsc27 across ntsc28/ntsc29
+builds, while the ntsc23 T80 change was visibly live — reload path
+proven). The ntsc30 marker build interrogated the real machine and found
+it: **Situation Critical leaves COL80 set**, so the ntsc28 selector's
+`~EARLY_VIDEO` term (EARLY = COL80 | (GR2 & DHIRES)) kept HGR_MODE low.
+**ntsc31** fixes the selector: `HGR_MODE = GR2 & ~DHIRES_MODE & ~TEXT_MODE`
+(HGR art ignores COL80; only DHGR + color text excluded) — machine probe
+now proves HGRMODE=1 in the HGR+COL80=1 scenario; markers stay in for one
+confirming HW capture (expected: red+green+white bars, blue absent). If
+verified: commit ntsc31 geometry + selector, strip markers. Parked per
+user 2026-10-05: 80-col right-edge recovery, V1 (HPS firmware review),
+step 1/H-A (border classification) — all deferred.
 
 1. **HPS log first (cheapest, highest value — tests border hypothesis H-A).**
    Boot each mode; capture the HPS-reported active H/V resolution (UART or

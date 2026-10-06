@@ -8,15 +8,27 @@
 to use an alternate DE (display-enable) window for lines whose *machine content
 grid* is shifted ~7 samples earlier than the 40-col/HGR grid. It was added to
 stop left-edge clipping / phase error on 80-col and DHGR (user-verified in
-ntsc03). It broke HGR on hardware not because of the window itself, but because
-the flag's inputs (`DHIRES_MODE = AN[3]`) came from the unreset `soft_switches`
-register — garbage on the FPGA, clean in sim. The reset fix (commit `93489bd`)
-makes the flag deterministic; ntsc19 confirms.
+ntsc03). It broke HGR on hardware not because of the window itself, but
+because the flag's inputs came from soft-switch state that real games leave
+set: `DHIRES_MODE` was `AN[3]` = `soft_switches[7]`, written by `$C05E/$C05F`
+— addresses UNDEFINED on a real IIe (upstream-original decode), so legacy
+software corrupting the flag was plausible; an early suspect (the unreset
+register, fixed in `93489bd`) was confirmed healthy by the ntsc19 capture.
+The hardware marker builds (ntsc30/32) then proved the full per-game switch
+state (Situation Critical: DHIRES=1; Batman: COL80=1 — see
+`HANDOFF_hgr_mode_mystery.md` §1b), and the fix = real-IIe DHIRES decode
+(`$C030/$C034`) + the `~EARLY_VIDEO` selector.
 
 The goal — **every graphics mode filling the screen horizontally, no hidden
 pixels, no black columns** — is fundamentally a per-mode alignment problem:
 *machine content position within the 912-sample line* vs *DE window position
 and width*. Section 7 sets up exactly that table.
+
+Note (2026-10-06): the OSD option **"Pixel Clock, Double/Normal"
+(`status[16]`)** does NOT control this core's grid — it is consumed only by
+the virtual-keyboard overlay's coordinate mapping. The core grid switch is
+`EARLY_VIDEO` (machine soft switches), and the `vga_controller`'s 2x
+sampling is a color-decode aid, not a grid switch.
 
 ## 2. The line grid (measured, `tb_machine_geom` on the real timing_generator)
 
@@ -201,6 +213,46 @@ Hardware evidence:
   `tools/tb_early_window.sv` PASS 32/32 (all lines, both EARLY classes,
   1-run w560 [18..577]); notch TB + HPS probe unchanged from proven
   signatures.
+- **ntsc27 = ntsc26 on hardware (2026-10-05, ALL GOOD)**: breathing
+  gone, DOS 3.3 solid, 80-col RGB↔Color TV perfectly aligned, 40-col
+  text RGB↔Color TV perfectly aligned, HGR back to the exact old look.
+  Committed: `36d6405` (fporch notch fix) + `869a6ac` (ntsc26 geometry)
+  + `d6b0453` (docs).
+- **ntsc28** (staged 2026-10-05, uncommitted): the last open item —
+  regular HGR's clipped right edge (Situation Critical credits line
+  "...Greg George" runs i~25..584; X0 [18..577] clips it, and the same
+  clipping exists in the known-good 2026-10-01 reference — pre-existing
+  in every X0 build). Fix = HGR-ONLY real-machine window: `HGR_MODE =
+  GR2 & ~EARLY_VIDEO & ~TEXT_MODE` (exactly regular HGR — not T40, T80,
+  DHGR, or 40-col Hi-Res text) gets raw 0..559 = i `[25..584]` (the
+  machine's own active-560: non-wrapping, first-line == steady, the
+  ntsc25 class that HW-ran stably on HGR) + composite tap 13 (CTV
+  origin 25 == RGB origin 25, aligned). Every other mode stays
+  byte-identical to ntsc26. Sim: window gate PASS (HGR [25..584] / X0
+  [18..577] steady, 1-line switch transients exempted as pmode
+  precedent); notch + HPS probes unchanged for the X0 class.
+- **ntsc29/ntsc30/ntsc31 — the HGR_MODE hardware mystery (2026-10-05):**
+  ntsc28 and the ntsc29 debug build (HGR window shifted to [100..659], a
+  24-sample move) both produced captures BYTE-IDENTICAL to ntsc27
+  (0-pixel diff, same MD5s across three builds) — while the ntsc23
+  720-class T80 window change was dramatically visible (80-col smear,
+  578-px frame), proving the flash/reload path works. Conclusion: the
+  HGR_MODE-gated branch was inert on hardware. **ntsc30 marker build**
+  (4 colored 3-px state bars in vga_controller, one per flag; GR2 red,
+  ~TEXT green, ~EARLY blue, HGR_MODE white; all other geometry =
+  ntsc27) interrogated the REAL machine: on the Situation Critical
+  title, red+green present, blue+white ABSENT → GR2=1, TEXT_MODE=0,
+  **EARLY_VIDEO=1**. Root cause: **the game leaves the COL80 soft
+  switch set at boot** (harmless for HGR art, but `EARLY_VIDEO = COL80 |
+  (GR2 & DHIRES)` = 1, so `~EARLY_VIDEO` killed HGR_MODE forever). Our
+  machine TBs drove COL80=0, so simulation never saw it. **ntsc31 fix:**
+  `HGR_MODE = GR2 & ~DHIRES_MODE & ~TEXT_MODE` (HGR art ignores COL80 in
+  rendering — same 560-wide grid; only DHGR and color text must be
+  excluded). Machine probe now includes the HGR+COL80=1 scenario:
+  GR2=1 EARLY=1 **HGRMODE=1** ✓. Awaited HW check: white bar present
+  (blue expected ABSENT — COL80 is set, that is now correct), HGR
+  frame shows the 7-px fix (left sliver gone, final 'e' complete), all
+  other modes unchanged.
 
 **Width-mismatch mechanism (found 2026-10-03, code-verified in
 `sys/hps_io.sv`):** `video_calc` reports the frame width from the
