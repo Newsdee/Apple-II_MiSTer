@@ -31,6 +31,7 @@ module vga_controller(
     input             TEXT_MODE,
     input             COL80,
     input             DHIRES_MODE,
+    input      [3:0]  HSHIFT,   // runtime frame-origin shift, 0..15 cycles
     output reg        VGA_HS,
     output reg        VGA_VS,
     output            VGA_HBL,
@@ -90,6 +91,7 @@ reg raw_active = 0;
 reg raw_vbl = 0;
 reg raw_color_mode = 0;
 reg raw_color_line = 0;
+
 reg seam_timing_active = 0;
 reg seam_vbl = 0;
 reg seam_vbl_d = 0;
@@ -894,6 +896,42 @@ assign VGA_R = filtered_rgb[23:16];
 assign VGA_G = filtered_rgb[15:8];
 assign VGA_B = filtered_rgb[7:0];
 assign VGA_VBL = vbl_delayed;
-assign VGA_HBL = ~filtered_timing_active;
+// HSHIFT horizontal repositioning: automatic per-mode base + OSD trim.
+//
+// MiSTer's scandoubler (sys/scandoubler.v) is DE-count driven: it packs the
+// samples where blanking is low into a line buffer and keeps their ORDER but
+// not their position relative to HSYNC. Moving pixel data and strobe together
+// is therefore invisible; the only visible lever is moving one relative to the
+// other. Measured on hardware: delaying the pixel bundle moved the picture
+// RIGHT, so the delay goes on the strobe path to move it LEFT.
+//
+// Placed AFTER the whole seam pipeline on purpose: seam_valid_window[] and
+// seam_rgb_window[] stay mutually aligned, so the grey-run rules judge the
+// same neighbour set as before and the pixel values are bit-identical. A pure
+// bit-delay also leaves the DE run structure intact (HGR80's forced
+// [22..581] and the wrapped colour window both survive untouched).
+//
+// TRAP: stage k holds delay k+1, so select HSHIFT-1 for exactly HSHIFT cycles;
+// indexing [HSHIFT] would silently shift by N+1. N=0 bypasses the pipe.
+// Per-mode base from the owner's hardware sweep: text and lo-res content needs
+// 7 cycles, hi-res art needs none, because the ROM-font path and the hi-res path
+// present their first dot at different phases. The OSD knob is an extra trim on
+// top, for bezel geometry and per-display fine tuning.
+localparam integer HSHIFT_BASE_HR = 0;
+localparam integer HSHIFT_BASE_TX = 7;
+localparam integer HSHIFT_MAX     = 15;   // OSD trim range
+localparam integer HSHIFT_TOTAL   = HSHIFT_BASE_TX + HSHIFT_MAX;   // 22
+
+wire [4:0] hshift_req = (HGR_MODE || HGR80_MODE)
+    ? (5'd0 + {1'b0, HSHIFT}) : (5'd7 + {1'b0, HSHIFT});
+
+// TRAP: stage k holds delay k+1, so select (req-1) for exactly req cycles.
+// Every stage is written by the shift, so indices 0..HSHIFT_TOTAL-1 are live.
+reg [HSHIFT_TOTAL-1:0] hshift_strobe;
+always @(posedge CLK_14M)
+    hshift_strobe <= {hshift_strobe[HSHIFT_TOTAL-2:0], filtered_timing_active};
+
+assign VGA_HBL = ~((hshift_req == 5'd0) ? filtered_timing_active
+                                        : hshift_strobe[hshift_req - 5'd1]);
 
 endmodule

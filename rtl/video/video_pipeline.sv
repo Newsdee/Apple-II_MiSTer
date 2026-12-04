@@ -54,6 +54,9 @@ module video_pipeline
   input  wire [1:0]  comp_bright_st,   // {0,-16,+16,+32} (state 0 = no offset)
   input  wire [1:0]  comp_sat_st,      // {0,-16,+16,+32} (state 0 = no offset)
   input  wire [1:0]  comp_contrast_st, // {0,-16,+16,+32} (state 0 = no offset)
+  // Runtime frame-origin shift in machine cycles (OSD "H shift", status[4:1]).
+  // 0 bypasses the delay pipe in vga_controller -> bit-identical to no knob.
+  input  wire [3:0]  HSHIFT,
   // Selected RGB and timing.
   output wire [7:0]  R,
   output wire [7:0]  G,
@@ -88,6 +91,7 @@ module video_pipeline
     .COL80(COL80),
     .DHIRES_MODE(DHIRES_MODE),
     .TEXT_MODE(TEXT_MODE),
+    .HSHIFT(HSHIFT),
     .HBL(HBL),
     .VBL(VBL),
     .VGA_HS(hs_vga),
@@ -267,23 +271,39 @@ module video_pipeline
   localparam HSHIFT_MAX  = HSHIFT_COMP;
   // Shift the composite HS/HBL window by the same amount when smoothing is on so the picture stays centered.
   localparam [3:0] HSHIFT_SMOOTH = 4'd7;
-  localparam HSHIFT_PIPE = HSHIFT_MAX + HSHIFT_SMOOTH + 3;  // pipe must reach the max index (+3 margin)
-  // NOTE: HSHIFT_COMP + HSHIFT_SMOOTH must stay <= 31 (5-bit index space;
-  // 14 + 7 = 21). The +3 margin keeps the shift register one step longer
-  // than the largest selectable tap.
-  reg  [HSHIFT_PIPE:0] hb_c_pipe, hs_c_pipe;  // stages 0..HSHIFT_PIPE
+  // The tap index below carries a per-mode base (up to 7) plus the runtime
+  // trim (15): worst case 14 + 7 - 1 + 16 = 36, and HSHIFT_MAX + 15 + 4 = 40
+  // covers it with margin. Each stage is one 14.3 MHz flop (~70 ns at spare).
+  localparam HSHIFT_PIPE = HSHIFT_MAX + HSHIFT_SMOOTH + 15 + 4;
+  // Index is 6 bits and the shift writes every stage 0..HSHIFT_PIPE, so the old
+  // 5-bit / tap-31 limit is gone; HSHIFT_TOP keeps one spare stage below the
+  // written end purely as a defensive bound.
+  localparam [5:0] HSHIFT_TOP = HSHIFT_PIPE[5:0] - 6'd1;
+  reg  [HSHIFT_PIPE:0] hb_c_pipe, hs_c_pipe;  // stages 0..HSHIFT_PIPE, all written
   always @(posedge CLK_14M) begin
     if (machine_ce) begin
       hb_c_pipe <= {hb_c_pipe[HSHIFT_PIPE-1:0], hb_c_out};
       hs_c_pipe <= {hs_c_pipe[HSHIFT_PIPE-1:0], hs_c};  // raw sync, not hs_c_out
     end
   end
-  // HGR80 (quirk state) uses the tap that aligns its CTV content to x0
-  // (base idx 13, +7 with smear, within HSHIFT_PIPE); all other modes
-  // keep the unconditional -8 (idx 6) reference alignment.
-  wire [4:0] hshift_idx = HSHIFT_COMP[4:0]
-                        + ((p_smear != 4'd0) ? {1'b0, HSHIFT_SMOOTH} : 5'd0)
-                        - (HGR80_MODE ? 5'd1 : 5'd8);
+  // HGR80 (quirk state) uses the tap that aligns its CTV content to x0 (base
+  // idx 13, +7 with smear); all other modes keep the -8 (idx 6) reference.
+  // Per-mode base from the owner's hardware sweep: the TV path needs tap +7 for
+  // text/lo-res but only +1 for hi-res art, because the ROM-font and hi-res paths
+  // present their first dot at different phases. The runtime knob is an extra trim.
+  // Sign matches native: bigger tap = window opens later = picture moves LEFT.
+  // Clamped explicitly because the pipe bound cannot be expressed in the index
+  // type: an unclamped value past the written end would read an unstored bit.
+  // cs_req = mode base + runtime trim. Max 7+15 = 22, deepest tap reached is
+  // 14+7-8+22 = 35 (or 36 for HGR80 with smear), inside HSHIFT_TOP = 39.
+  wire [4:0] cs_req = (HGR_MODE || HGR80_MODE)
+      ? (5'd1 + {1'b0, HSHIFT}) : (5'd7 + {1'b0, HSHIFT});
+  wire [5:0] hshift_idx_w = {1'b0, HSHIFT_COMP[4:0]}
+                          + ((p_smear != 4'd0) ? {2'b00, HSHIFT_SMOOTH} : 6'd0)
+                          - (HGR80_MODE ? 6'd1 : 6'd8)
+                          + {1'b0, cs_req};
+  wire [5:0] hshift_idx   = (hshift_idx_w > HSHIFT_TOP) ? HSHIFT_TOP
+                                                        : hshift_idx_w;
   wire       hb_c_s = hb_c_pipe[hshift_idx];
   wire       hs_c_s = hs_c_pipe[hshift_idx];
 
