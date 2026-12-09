@@ -283,10 +283,25 @@ module video_pipeline
   end
   // cs_req = per-mode base + trim; text needs more than hi-res, and a
   // deeper tap moves the picture left, matching the native path.
-  
-  // Clamped so the tap can never read past the written end of the pipe.
-  wire [4:0] cs_req = (HGR_MODE || HGR80_MODE)
-      ? (5'd1 + {1'b0, HSHIFT}) : (5'd7 + {1'b0, HSHIFT});
+  //
+  // Hi-res bases calibrated against native RGB on hardware (2026-12-09):
+  // cross-correlating the same screen in RGB vs Color TV showed the composite
+  // picture 1 dot RIGHT of native, i.e. the tap was 1 step too shallow. Deepened
+  // by 1 (HGR/HGR80 1->2, 80-col art 0->1) so Color TV matches RGB. This is the
+  // strobe-only correction (proposal §10 Step 2): composite has tap headroom,
+  // native RGB hi-res sits at the 0 floor and would need a riskier data-path
+  // delay line. Clamped so the tap can never read past the written end.
+  // 80-col art (COL80 && !TEXT) sat on the text tap and showed a ~7-dot left
+  // shift; deeper tap moves left, so it needs a shallower one. Composite only.
+  // 80-col TEXT (COL80 && TEXT) takes base 0 (2026-12-09, tb_text_window probe):
+  // its machine content starts 7 samples earlier than 40-col text, so the text
+  // base 7 over-shifts it left and leaves 7 unlit columns at the right edge.
+  // Mirrors the native hshift_req fix so the two paths stay aligned. 40-col
+  // text / lo-res keep the verified-good base 7.
+  wire [4:0] cs_req = (HGR_MODE || HGR80_MODE) ? (5'd2 + {1'b0, HSHIFT})
+                        : (COL80 && !TEXT_MODE) ? (5'd1 + {1'b0, HSHIFT})
+                        : (COL80 && TEXT_MODE)  ? (5'd0 + {1'b0, HSHIFT})
+                        :                         (5'd7 + {1'b0, HSHIFT});
   wire [5:0] hshift_idx_w = {1'b0, HSHIFT_COMP[4:0]}
                           + ((p_smear != 4'd0) ? {2'b00, HSHIFT_SMOOTH} : 6'd0)
                           - (HGR80_MODE ? 6'd1 : 6'd8)

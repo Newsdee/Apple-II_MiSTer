@@ -914,8 +914,15 @@ localparam integer HSHIFT_BASE_TX = 7;
 localparam integer HSHIFT_MAX     = 15;   // trim range
 localparam integer HSHIFT_TOTAL   = HSHIFT_BASE_TX + HSHIFT_MAX;   // 22
 
-wire [4:0] hshift_req = (HGR_MODE || HGR80_MODE)
-    ? (5'd0 + {1'b0, HSHIFT}) : (5'd7 + {1'b0, HSHIFT});
+// The text base 7 widens the DE window past 80-col art, leaving 7 unlit
+// columns at the right edge (measured); this state needs the HR base.
+// 80-col TEXT takes the HR base 0 too (2026-12-09, tb_text_window probe): its
+// machine content starts 7 samples earlier than 40-col text (raw first=6 vs
+// 13), so the legacy text base 7 over-shifts it left and drops the right 7
+// columns (OUT w=553). Base 0 on the same wrapping window restores w=560.
+// 40-col text / lo-res keep the wrapping window + base 7 (verified-good).
+wire [4:0] hshift_req = (HGR_MODE || HGR80_MODE || COL80)
+    ? (HSHIFT_BASE_HR[4:0] + {1'b0, HSHIFT}) : (5'd7 + {1'b0, HSHIFT});
 
 // TRAP: stage k holds delay k+1, so select (req-1) for exactly req cycles.
 // Every stage is written by the shift, so indices 0..HSHIFT_TOTAL-1 are live.
