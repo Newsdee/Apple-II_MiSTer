@@ -2,6 +2,9 @@
 
 This is a MiSTer port of the Apple IIe core from MiST.
 
+> **New here?** Start with the **[Quickstart](docs/user/01-quickstart.md)** —
+> SD card to first game in five minutes. Full guide: **[docs/user/](docs/user/)**.
+
 ## Description
 
 Reconstruction of an 1980s-era Apple //e implemented in VHDL for FPGAs.  

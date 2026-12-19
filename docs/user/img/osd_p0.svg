@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="156" viewBox="0 0 360 156" font-family="monospace" font-size="15">
+<rect x="1" y="1" width="358" height="154" rx="8" fill="#0b0f1e" stroke="#3a4152" stroke-width="2"/>
+<text x="18" y="34.8" fill="#e6e6e6">Display Type</text>
+<text x="342" y="34.8" fill="#ffd75e" text-anchor="end">RGB Monitor</text>
+<text x="18" y="58.8" fill="#e6e6e6">RGB palette</text>
+<text x="342" y="58.8" fill="#ffd75e" text-anchor="end">NTSC //e</text>
+<text x="18" y="82.8" fill="#e6e6e6">Color TV Preset</text>
+<text x="342" y="82.8" fill="#ffd75e" text-anchor="end">Calibrated</text>
+<line x1="18" y1="103.2" x2="342" y2="103.2" stroke="#2a3040" stroke-width="1"/>
+</svg>

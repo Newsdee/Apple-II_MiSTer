@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="276" viewBox="0 0 360 276" font-family="monospace" font-size="15">
+<rect x="1" y="1" width="358" height="274" rx="8" fill="#0b0f1e" stroke="#3a4152" stroke-width="2"/>
+<text x="18" y="34.8" fill="#57c7ff">System &amp; BIOS</text>
+<line x1="18" y1="55.2" x2="342" y2="55.2" stroke="#2a3040" stroke-width="1"/>
+<text x="18" y="82.8" fill="#e6e6e6">CPU</text>
+<text x="342" y="82.8" fill="#ffd75e" text-anchor="end">65C02</text>
+<text x="18" y="106.8" fill="#e6e6e6">PAL Mode</text>
+<text x="342" y="106.8" fill="#ffd75e" text-anchor="end">NTSC</text>
+<text x="18" y="130.8" fill="#e6e6e6">Pause when OSD is open</text>
+<text x="342" y="130.8" fill="#ffd75e" text-anchor="end">Off</text>
+<line x1="18" y1="151.2" x2="342" y2="151.2" stroke="#2a3040" stroke-width="1"/>
+<text x="18" y="178.8" fill="#e6e6e6">Video Rom</text>
+<text x="342" y="178.8" fill="#ffd75e" text-anchor="end">US</text>
+<text x="18" y="202.8" fill="#e6e6e6">BIN</text>
+<text x="342" y="202.8" fill="#ffd75e" text-anchor="end">none</text>
+<line x1="18" y1="223.2" x2="342" y2="223.2" stroke="#2a3040" stroke-width="1"/>
+</svg>
